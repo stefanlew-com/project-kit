@@ -9,7 +9,7 @@ In your `devenv.yaml`:
 ```yaml
 inputs:
   project-kit:
-    url: github:stefanlew-com/production-dbac9fa7-1ae2-4189-9e6c-838e2a82ca96/v1.4.0
+    url: github:stefanlew-com/project-kit/v1.5.0
     flake: false
 imports:
   - project-kit/modules
@@ -53,6 +53,11 @@ In your `devenv.nix`:
 | `project.providers.aws.region` | `null` | Fallback `region` for profiles, `sso_region` for sessions. |
 | `project.providers.aws.output` | `"json"` | Fallback `output` for profiles. |
 | `project.providers.aws.pager` | `""` | Fallback `cli_pager` for profiles. Empty disables the pager. |
+| `project.providers.scaleway.enable` | `false` | Adds `scw`, sets `SCW_DEFAULT_REGION`, enables `project.providers.aws` and declares its profile `scaleway`. |
+| `project.providers.scaleway.region` | `"fr-par"` | Region of the state bucket and the CLI's default. |
+| `project.providers.scaleway.pulumi.enable` | `false` | Adds `pulumi` with its Node.js language host and `scaleway-pulumi-login`. |
+| `project.providers.scaleway.pulumi.plugins.<name>` | `scaleway` | Resource plugins installed from their GitHub release: `{ package; repo; }`. |
+| `project.providers.scaleway.pulumi.emptyPassphrase` | `false` | Lets a stack made with an empty passphrase go on without one. |
 | `project.browsers.chromium.enable` | `false` | Adds `chromium` + `chromedriver`; sets `CHROME_BIN`, `CHROMEWEBDRIVER`. |
 | `project.browsers.firefox.enable` | `false` | Adds `firefox` + `geckodriver`; sets `FIREFOX_BIN`, `GECKOWEBDRIVER`. |
 
@@ -75,6 +80,63 @@ store. Nothing is written to the repository or to `$HOME`.
   session name, so an existing login is reused.
 
 No `AWS_*` variable other than `AWS_CONFIG_FILE` is set or cleared.
+
+## Scaleway
+
+The build pipeline hands a Scaleway project's deploy key in as `SCW_*` variables
+(the list is in [`AGENTS.md`](./AGENTS.md)). Scaleway's Object Storage speaks
+the S3 API with that key, so the module declares an AWS profile `scaleway` whose
+`credential_process` reads `SCW_ACCESS_KEY` and `SCW_SECRET_KEY` when a tool asks
+for them, with Scaleway's S3 endpoint. Nothing in the shell meant for AWS is
+pointed at Scaleway; `aws --profile scaleway s3 ls` works as it is.
+
+A Pulumi project on Scaleway deploys with:
+
+```nix
+{
+  languages.javascript = {
+    enable = true;
+    npm.enable = true;
+    npm.install.enable = true;
+  };
+
+  project.providers.scaleway = {
+    enable = true;
+    pulumi.enable = true;
+    pulumi.plugins.random = {
+      package = "@pulumi/random";
+      repo = "pulumi/pulumi-random";
+    };
+  };
+
+  scripts.deploy.exec = ''
+    set -euo pipefail
+    scaleway-pulumi-login
+    pulumi up --yes --skip-preview
+  '';
+}
+```
+
+`scaleway-pulumi-login`:
+
+1. makes the bucket `pulumi-state-<SCW_DEFAULT_PROJECT_ID>` in the project on
+   first use, with versioning, so an overwritten checkpoint can be had back;
+2. installs each plugin at the version of its npm package in `node_modules`,
+   from the GitHub release (Pulumi would look it up through the GitHub API,
+   whose anonymous limit a build's shared address runs out of);
+3. requires `PULUMI_CONFIG_PASSPHRASE` (or `PULUMI_CONFIG_PASSPHRASE_FILE`),
+   which the pipeline provides, so stack secrets are encrypted in the bucket;
+4. logs in to the bucket through the `scaleway` profile and selects, or creates,
+   the stack named after `project.environment`.
+
+A stack made with an empty passphrase cannot be opened with the platform's
+passphrase. Set `pulumi.emptyPassphrase = true` and export
+`PULUMI_CONFIG_PASSPHRASE=""` before the login to keep it going, until its
+secrets are moved to the new passphrase (`pulumi stack change-secrets-provider
+passphrase`, which asks for the old and the new one).
+
+Pushing an image to the project's Container Registry needs no extra login tool:
+`skopeo login rg.<region>.scw.cloud -u nologin --password-stdin <<< "$SCW_SECRET_KEY"`.
 
 ## Browsers
 

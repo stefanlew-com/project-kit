@@ -1,12 +1,13 @@
 { lib, pkgs, ... }:
 
 let
-  version = "1.4.0";
+  version = "1.5.0";
 in
 {
   imports = [
     ./aws.nix
     ./browsers
+    ./scaleway.nix
   ];
 
   options.project.environment = lib.mkOption { type = lib.types.str; };
